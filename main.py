@@ -20,21 +20,58 @@ log = logging.getLogger(__name__)
 
 ###################### FUNCTIONS ######################
 
+def getGeneNamesfromIDs(idList: 'list[str]') -> dict:
+    log.info(f'Trying to GET gene names of {len(idList)} IDs')
+    batch_size = 100
+    dict = {}
+
+    log.info(f'GETting in {len(idList) // batch_size + 1} batches')
+    for index in range(0, len(idList), batch_size):
+        id_batch = idList[index:index + batch_size]
+        query_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+                    <!DOCTYPE Query>
+                    <Query  virtualSchemaName = "default" formatter = "TSV" header = "0" uniqueRows = "0" count = "" datasetConfigVersion = "0.6" >
+                                
+                        <Dataset name = "hsapiens_gene_ensembl" interface = "default" >
+                            <Filter name = "ensembl_gene_id" value = "{','.join(id_batch)}"/>
+                            <Attribute name = "ensembl_gene_id" />
+                            <Attribute name = "external_gene_name" />
+                        </Dataset>
+                    </Query>"""
+        res = requests.get("http://www.ensembl.org/biomart/martservice", params={"query": query_xml})
+        for line in res.text.splitlines():
+                if '\t' not in line:
+                    continue
+                id, name = line.split('\t')
+                dict[id] = name
+        log.info(f'GET succeeded for batch {index // batch_size + 1}')
+    
+    return dict    
+
+
 def getTranscriptsFromIDs(idList: 'list[str]') -> str:
     log.info(f'Trying to GET sequences of {len(idList)} IDs')
-    query_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    batch_size = 100
+    transcripts = []
+    
+    log.info(f'GETting in {len(idList) // batch_size + 1} batches')
+    for index in range(0, len(idList), batch_size):
+        id_batch = idList[index:index + batch_size]
+        query_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE Query>
                 <Query  virtualSchemaName = "default" formatter = "FASTA" header = "0" uniqueRows = "0" count = "" datasetConfigVersion = "0.6" >
                     <Dataset name = "hsapiens_gene_ensembl" interface = "default" >
-                        <Filter name = "ensembl_transcript_id" value = "{','.join(idList)}"/>
+                        <Filter name = "ensembl_transcript_id" value = "{','.join(id_batch)}"/>
                         <Attribute name = "ensembl_transcript_id" />
                         <Attribute name = "cdna" />
                     </Dataset>
                 </Query>"""
 
-    res = requests.get("http://www.ensembl.org/biomart/martservice", params={"query": query_xml})
-    log.info('GET succeeded')
-    return res.text
+        res = requests.get("http://www.ensembl.org/biomart/martservice", params={"query": query_xml})
+        transcripts.append(res.text)
+        log.info(f'GET succeeded for batch {index // batch_size + 1}')
+
+    return ''.join(transcripts)
 
 
 ###################### MAIN ######################
@@ -79,11 +116,15 @@ if __name__ == '__main__':
     if DEBUG:
         df = df.head(DEBUG)
     
+    idsForGeneNames = df['Gene'].drop_duplicates().to_list()
+    genenames = getGeneNamesfromIDs(idsForGeneNames)
+    log.info('Appending gene names to dataframe')
+    df.insert(4, 'Gene_name', df['Gene'].map(genenames))
 
     transcriptsToDownload = df['Feature'].drop_duplicates().to_list()
-    res = getTranscriptsFromIDs(transcriptsToDownload)
+    transcripts = getTranscriptsFromIDs(transcriptsToDownload)
     with open('cDNA.fasta', 'w') as file:
-        file.write(res)
+        file.write(transcripts)
         
     log.info('Calling a batch TarPmiR job')
     try:
@@ -144,10 +185,10 @@ if __name__ == '__main__':
     df_clean = df[df['Disrupted_miRNA'].notna()].groupby('Gene')['Disrupted_miRNA'].apply(
         lambda x: ';'.join(sorted(set(';'.join(x).split(';'))))
     ).reset_index()
+    df_clean.insert(1, 'Gene_name', df_clean['Gene'].map(genenames))
     
     log.info('Exporting clean output file')
     df_clean.to_csv(f'output/clean_{OUTPUT_FILE}', sep='\t', index=False)
     
     
     log.info(f'Finished, output written to file {OUTPUT_FILE}, clean output written to file clean_{OUTPUT_FILE}')
-

@@ -3,6 +3,7 @@ import argparse
 import logging
 import re
 import subprocess
+import sys
 import time
 from functools import partial
 from multiprocessing import Pool
@@ -35,7 +36,7 @@ def runTarPmiR(miRNA_file:str, mRNA_file:str, probability_cutoff:str, model:str)
         
         result = subprocess.run(
             [
-                'python',
+                sys.executable,
                 './TarPmiR.py',
                 '-a', miRNA_file,
                 '-b', mRNA_file,
